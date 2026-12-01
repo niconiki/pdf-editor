@@ -1,0 +1,308 @@
+import AppKit
+import PDFKit
+import PDFOps
+
+/// Riquadro tratteggiato con maniglia attorno all'elemento selezionato. Non intercetta il mouse.
+private final class SelectionBox: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlAccentColor.setStroke()
+        let path = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
+        path.setLineDash([4, 3], count: 2, phase: 0)
+        path.stroke()
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 9, y: 0, width: 9, height: 9)).fill() // in basso a destra
+    }
+}
+
+/// PDFView con la modifica in stile Acrobat: blocchi di testo e immagini selezionabili,
+/// spostabili, ridimensionabili; il testo si modifica in un editor sovrapposto alla pagina.
+final class EditorPDFView: PDFView, NSTextViewDelegate {
+    /// In modalità Modifica un clic su un testo della pagina lo trasforma in blocco modificabile.
+    var editMode = false
+    /// Il prossimo clic sulla pagina crea un nuovo blocco di testo.
+    var addingText = false
+    var onChange: () -> Void = {}
+    var onSelection: () -> Void = {}
+
+    private(set) var selected: PDFAnnotation? { didSet { layoutOverlay(); onSelection() } }
+    private var editor: NSTextView?
+    private var editing: TextBlock?
+    /// Testo di partenza di un blocco appena ricavato dalla pagina: se non cambia, il blocco viene scartato.
+    private var untouched: NSAttributedString?
+    private var isNewText = false
+    private var drag: (from: CGPoint, bounds: CGRect, resize: Bool)?
+    private let overlay = SelectionBox()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Zoom e cambio documento spostano le pagine: editor e riquadro vanno riallineati.
+        for name in [Notification.Name.PDFViewScaleChanged, .PDFViewDocumentChanged] {
+            NotificationCenter.default.addObserver(forName: name, object: self, queue: .main) { [weak self] note in
+                guard let self else { return }
+                self.commitEditor()
+                if note.name == .PDFViewDocumentChanged { self.selected = nil } else { self.layoutOverlay() }
+            }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("non usato") }
+
+    // MARK: Mouse e tastiera
+
+    private func isOurs(_ a: PDFAnnotation) -> Bool { a.type == "Stamp" }
+
+    override func mouseDown(with event: NSEvent) {
+        commitEditor()
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let page = page(for: point, nearest: false) else {
+            selected = nil
+            return super.mouseDown(with: event)
+        }
+        let p = convert(point, to: page)
+        if addingText {
+            addingText = false
+            let width = max(60, page.bounds(for: .mediaBox).maxX - p.x - 20)
+            let block = TextBlock(bounds: CGRect(x: p.x, y: p.y - 16, width: width, height: 16), text: NSAttributedString())
+            page.addAnnotation(block)
+            isNewText = true
+            return beginEditing(block)
+        }
+        if let hit = page.annotations.last(where: { isOurs($0) && $0.bounds.insetBy(dx: -4, dy: -4).contains(p) }) {
+            selected = hit
+            if event.clickCount == 2, let block = hit as? TextBlock { return beginEditing(block) }
+            let corner = CGPoint(x: hit.bounds.maxX, y: hit.bounds.minY)
+            drag = (p, hit.bounds, hypot(p.x - corner.x, p.y - corner.y) < 10 / scaleFactor)
+            return
+        }
+        selected = nil
+        // I campi modulo li gestisce PDFKit e non avvisa: un clic su un campo conta come modifica.
+        if page.annotation(at: p)?.type == "Widget" { onChange() }
+        if editMode, page.rotation == 0 { // su pagine ruotate le righe non sono orizzontali: il blocco uscirebbe storto
+            let lines = PDFOps.textLines(on: page, at: p)
+            if let (block, cover) = PDFOps.makeBlock(from: lines, on: page) {
+                page.addAnnotation(cover)
+                page.addAnnotation(block)
+                untouched = block.text
+                return beginEditing(block)
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag, let annotation = selected, let page = annotation.page else { return super.mouseDragged(with: event) }
+        let p = convert(convert(event.locationInWindow, from: nil), to: page)
+        let dx = p.x - drag.from.x, dy = p.y - drag.from.y
+        if !drag.resize {
+            annotation.bounds = drag.bounds.offsetBy(dx: dx, dy: dy)
+        } else {
+            let width = max(20, drag.bounds.width + dx)
+            if let block = annotation as? TextBlock { // il testo va a capo sulla nuova larghezza
+                block.bounds = CGRect(x: drag.bounds.minX, y: drag.bounds.minY, width: width, height: drag.bounds.height)
+                block.fitHeight()
+            } else { // le immagini tengono le proporzioni e l'angolo in alto a sinistra
+                let height = width * drag.bounds.height / drag.bounds.width
+                annotation.bounds = CGRect(x: drag.bounds.minX, y: drag.bounds.maxY - height, width: width, height: height)
+            }
+        }
+        layoutOverlay()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let drag, let annotation = selected else { return super.mouseUp(with: event) }
+        self.drag = nil
+        if annotation.bounds != drag.bounds { onChange() }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if selected != nil, [51, 117].contains(event.keyCode) { delete(nil) } else { super.keyDown(with: event) }
+    }
+
+    @objc func delete(_ sender: Any?) {
+        guard let annotation = selected else { return }
+        annotation.page?.removeAnnotation(annotation)
+        selected = nil
+        onChange()
+    }
+
+    // MARK: Selezione
+
+    func select(_ annotation: PDFAnnotation?) { selected = annotation }
+
+    private func frame(of annotation: PDFAnnotation) -> NSRect? {
+        guard let page = annotation.page, let documentView else { return nil }
+        return documentView.convert(convert(annotation.bounds, from: page), from: self)
+    }
+
+    private func layoutOverlay() {
+        guard let annotation = selected, let frame = frame(of: annotation) else { return overlay.removeFromSuperview() }
+        if overlay.superview !== documentView { documentView?.addSubview(overlay) }
+        overlay.frame = frame.insetBy(dx: -3, dy: -3)
+        overlay.needsDisplay = true
+    }
+
+    /// PDFKit non ridisegna da solo un'annotazione il cui contenuto personalizzato è cambiato.
+    private func redraw(_ annotation: PDFAnnotation) {
+        guard let page = annotation.page else { return }
+        page.removeAnnotation(annotation)
+        page.addAnnotation(annotation)
+    }
+
+    // MARK: Editor di testo
+
+    private func beginEditing(_ block: TextBlock) {
+        selected = block
+        editing = block
+        block.hideText = true
+        redraw(block)
+
+        let view = NSTextView(frame: .zero)
+        view.isRichText = true
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = false
+        view.textStorage?.setAttributedString(block.text)
+        let attributes = block.text.length > 0 ? block.text.attributes(at: 0, effectiveRange: nil) : TextBlock.defaults
+        view.typingAttributes = attributes
+        view.insertionPointColor = attributes[.foregroundColor] as? NSColor ?? .black // visibile anche su fondo scuro
+        view.delegate = self
+        documentView?.addSubview(view)
+        editor = view
+        layoutEditor()
+        window?.makeFirstResponder(view)
+    }
+
+    private func layoutEditor() {
+        guard let editor, let editing, let frame = frame(of: editing) else { return }
+        editor.frame = frame
+        editor.bounds = CGRect(origin: .zero, size: editing.bounds.size) // bounds in punti pagina: il testo segue lo zoom
+        editor.textContainer?.containerSize = CGSize(width: editing.bounds.width, height: .greatestFiniteMagnitude)
+    }
+
+    private func syncEditor() {
+        guard let editor, let editing, let storage = editor.textStorage else { return }
+        editing.text = NSAttributedString(attributedString: storage)
+        editing.fitHeight()
+        layoutEditor()
+        layoutOverlay()
+    }
+
+    func textDidChange(_ notification: Notification) { syncEditor() }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(cancelOperation(_:)) else { return false }
+        commitEditor() // Esc chiude l'editor tenendo il testo
+        return true
+    }
+
+    func commitEditor() {
+        guard let editor, let block = editing, let storage = editor.textStorage else { return }
+        let text = NSAttributedString(attributedString: storage)
+        let original = untouched, wasNew = isNewText
+        self.editor = nil
+        editing = nil
+        untouched = nil
+        isNewText = false
+        editor.removeFromSuperview()
+        block.hideText = false
+
+        let empty = text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if original?.isEqual(to: text) == true || (empty && block.cover == nil && original == nil) {
+            // niente da tenere: testo della pagina non toccato, oppure blocco nuovo lasciato vuoto
+            block.cover.map { $0.page?.removeAnnotation($0) }
+            block.page?.removeAnnotation(block)
+            selected = nil
+        } else {
+            block.text = text
+            if wasNew { // il riquadro nasce largo fino al margine: lo stringo sul testo scritto
+                block.bounds.size.width = min(block.bounds.width, ceil(text.size().width) + 2)
+            }
+            block.fitHeight()
+            redraw(block)
+            layoutOverlay()
+            onChange()
+        }
+        window?.makeFirstResponder(self)
+    }
+
+    // MARK: Formattazione
+
+    /// Applica `change` al testo selezionato nell'editor (o a tutto, senza selezione),
+    /// oppure all'intero blocco selezionato se l'editor è chiuso.
+    func format(_ change: (NSMutableAttributedString, NSRange) -> Void) {
+        if let editor, let storage = editor.textStorage {
+            if storage.length == 0 { // blocco ancora vuoto: cambio gli attributi con cui si scriverà
+                let probe = NSMutableAttributedString(string: " ", attributes: editor.typingAttributes)
+                change(probe, NSRange(location: 0, length: 1))
+                editor.typingAttributes = probe.attributes(at: 0, effectiveRange: nil)
+                return
+            }
+            let selection = editor.selectedRange()
+            change(storage, selection.length > 0 ? selection : NSRange(location: 0, length: storage.length))
+            syncEditor()
+            onChange()
+        } else if let block = selected as? TextBlock, block.text.length > 0 {
+            let text = NSMutableAttributedString(attributedString: block.text)
+            change(text, NSRange(location: 0, length: text.length))
+            block.text = text
+            block.fitHeight()
+            redraw(block)
+            layoutOverlay()
+            onChange()
+        }
+    }
+
+    /// Attributi del punto di inserimento o dell'inizio del blocco selezionato, per aggiornare il pannello.
+    func currentAttributes() -> [NSAttributedString.Key: Any]? {
+        if let editor, let storage = editor.textStorage {
+            let location = editor.selectedRange().location
+            return location < storage.length ? storage.attributes(at: location, effectiveRange: nil) : editor.typingAttributes
+        }
+        guard let block = selected as? TextBlock, block.text.length > 0 else { return nil }
+        return block.text.attributes(at: 0, effectiveRange: nil)
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) { onSelection() }
+
+    private func toggle(_ trait: NSFontTraitMask) {
+        let manager = NSFontManager.shared
+        format { text, range in
+            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+            let on = font.map { manager.traits(of: $0).contains(trait) } ?? false
+            text.enumerateAttribute(.font, in: range) { value, sub, _ in
+                guard let font = value as? NSFont else { return }
+                text.addAttribute(.font, value: on ? manager.convert(font, toNotHaveTrait: trait) : manager.convert(font, toHaveTrait: trait), range: sub)
+            }
+        }
+    }
+
+    @objc func toggleBold(_ sender: Any?) { toggle(.boldFontMask) }
+    @objc func toggleItalic(_ sender: Any?) { toggle(.italicFontMask) }
+    @objc func toggleUnderline(_ sender: Any?) {
+        format { text, range in
+            if text.attribute(.underlineStyle, at: range.location, effectiveRange: nil) != nil {
+                text.removeAttribute(.underlineStyle, range: range)
+            } else {
+                text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+        }
+    }
+
+    // MARK: Ricerca
+
+    func findNext(_ string: String) {
+        guard !string.isEmpty, let document else { return }
+        guard let found = document.findString(string, fromSelection: currentSelection, withOptions: [.caseInsensitive])
+            ?? document.findString(string, fromSelection: nil, withOptions: [.caseInsensitive]) // ricomincia dall'inizio
+        else { return NSSound.beep() }
+        setCurrentSelection(found, animate: true)
+        scrollSelectionToVisible(nil)
+    }
+}
