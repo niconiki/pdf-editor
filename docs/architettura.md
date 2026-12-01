@@ -38,7 +38,7 @@ Il codice è in `Annotations.swift`.
    - il riquadro, che viene allargato se il font sostitutivo è più largo dell'originale.
 3. **Copertura più blocco.** `makeBlock` restituisce due annotazioni. La copertura è un rettangolo (`.square`) senza bordo, del colore della pagina letto da `backgroundColor`, appena a sinistra del testo. Sopra va un `TextBlock`, che disegna il testo formattato. Il testo originale non viene toccato: resta sotto la copertura.
 4. **Salvataggio e riapertura.** `TextBlock` è una `PDFAnnotation` di tipo stamp. Ogni volta che il testo cambia, viene salvato come RTF, codificato in base64, nella chiave privata `/PDFEditorRTF` dell'annotazione. All'apertura di un file, `restoreBlocks` scorre le annotazioni, e dove trova quella chiave ricrea un `TextBlock` con lo stesso testo e la stessa posizione. Gli altri lettori ignorano la chiave e mostrano l'aspetto dell'annotazione.
-5. **Durante la modifica**, `hideText` nasconde il disegno del blocco, perché il testo lo mostra l'editor. `fitHeight` adatta l'altezza al testo tenendo fermo il bordo superiore.
+5. **Durante la modifica** il blocco viene tolto dalla pagina e il testo lo mostra l'editor; alla chiusura dell'editor il blocco torna sulla pagina. `fitHeight` adatta l'altezza al testo tenendo fermo il bordo superiore.
 
 L'immagine inserita (`ImageAnnotation`) è anch'essa un'annotazione stamp: al salvataggio PDFKit ne registra l'aspetto nel file.
 
