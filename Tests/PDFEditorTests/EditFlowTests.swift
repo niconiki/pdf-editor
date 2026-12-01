@@ -21,11 +21,19 @@ final class EditFlowTests: XCTestCase {
         return data as Data
     }
 
-    func click(_ view: EditorPDFView, page: PDFPage, at point: CGPoint, count: Int = 1) {
+    func click(_ view: EditorPDFView, page: PDFPage, at point: CGPoint, count: Int = 1, drag: CGSize? = nil) {
         let inWindow = view.convert(view.convert(point, from: page), to: nil)
-        view.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: [], timestamp: 0,
-                                                windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0,
-                                                clickCount: count, pressure: 1)!)
+        func event(_ type: NSEvent.EventType, _ location: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: count, pressure: 1)!
+        }
+        // il clic su un blocco apre un ciclo che segue il mouse: metto già in coda trascinamento e rilascio
+        if let drag {
+            view.window!.postEvent(event(.leftMouseDragged, NSPoint(x: inWindow.x + drag.width, y: inWindow.y + drag.height)), atStart: false)
+        }
+        view.window!.postEvent(event(.leftMouseUp, inWindow), atStart: false)
+        view.mouseDown(with: event(.leftMouseDown, inWindow))
+        view.window!.discardEvents(matching: .any, before: nil)
     }
 
     func testEditExistingTextFormatSaveAndReopen() throws {
@@ -73,6 +81,15 @@ final class EditFlowTests: XCTestCase {
         XCTAssertEqual(page.annotations.count, 2) // copertura + blocco
         XCTAssertTrue(doc.isDocumentEdited)
 
+        // Annulla toglie blocco e copertura; ripeti li rimette con il testo sopra la copertura
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        doc.undoManager?.undo()
+        XCTAssertTrue(page.annotations.isEmpty)
+        doc.undoManager?.redo()
+        XCTAssertEqual(page.annotations.count, 2)
+        XCTAssertTrue(page.annotations.last === edited)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+
         click(view, page: page, at: CGPoint(x: edited.bounds.midX, y: edited.bounds.midY)) // seleziona il blocco
         XCTAssertTrue(view.selected === edited)
         view.toggleBold(nil)
@@ -105,6 +122,17 @@ final class EditFlowTests: XCTestCase {
         XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 2)
         undo.redo()
         XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 3)
+        undo.undo()
+        XCTAssertEqual(edited.bounds, start)
+
+        // Trascino il blocco dalla maniglia: si sposta, e ⌘Z lo rimette a posto
+        tick()
+        let scale = view.scaleFactor
+        click(view, page: page, at: CGPoint(x: edited.bounds.maxX, y: edited.bounds.minY), drag: CGSize(width: 30 * scale, height: 20 * scale))
+        tick()
+        XCTAssertEqual(edited.bounds.minX, start.minX + 30, accuracy: 0.5)
+        XCTAssertEqual(edited.bounds.minY, start.minY + 20, accuracy: 0.5)
+        XCTAssertEqual(edited.bounds.size, start.size)
         undo.undo()
         XCTAssertEqual(edited.bounds, start)
 

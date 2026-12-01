@@ -131,8 +131,19 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
         if let hit = page.annotations.last(where: { isOurs($0) && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) }) {
             selected = hit
             if event.clickCount == 2, let block = hit as? TextBlock { return beginEditing(block, before: [state(block)]) }
+            // La maniglia ridimensiona le immagini; un blocco di testo si sposta da qualunque punto, maniglia compresa.
             let corner = CGPoint(x: hit.bounds.maxX, y: hit.bounds.minY)
-            drag = (p, hit.bounds, hypot(p.x - corner.x, p.y - corner.y) < 14 / scaleFactor)
+            drag = (p, hit.bounds, !(hit is TextBlock) && hypot(p.x - corner.x, p.y - corner.y) < 14 / scaleFactor)
+            // Seguo il mouse con un ciclo mio: i trascinamenti arrivano alla vista interna di PDFKit, non a questa.
+            window?.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: NSEvent.foreverDuration,
+                                mode: .eventTracking) { [weak self] event, stop in
+                guard let self, let event, event.type == .leftMouseDragged else {
+                    self?.endDrag()
+                    stop.pointee = true
+                    return
+                }
+                self.dragTo(event)
+            }
             return
         }
         selected = nil
@@ -144,33 +155,28 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
                 page.addAnnotation(cover)
                 page.addAnnotation(block)
                 untouched = block.text
-                return beginEditing(block, before: [absent(block), absent(cover)])
+                return beginEditing(block, before: [absent(cover), absent(block)]) // copertura prima: ripetendo, il testo torna sopra
             }
         }
         super.mouseDown(with: event)
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let drag, let annotation = selected, let page = annotation.page else { return super.mouseDragged(with: event) }
+    private func dragTo(_ event: NSEvent) {
+        guard let drag, let annotation = selected, let page = annotation.page else { return }
         let p = convert(convert(event.locationInWindow, from: nil), to: page)
         let dx = p.x - drag.from.x, dy = p.y - drag.from.y
-        if !drag.resize {
-            annotation.bounds = drag.bounds.offsetBy(dx: dx, dy: dy)
-        } else {
+        if drag.resize { // solo immagini: tengono le proporzioni e l'angolo in alto a sinistra
             let width = max(20, drag.bounds.width + dx)
-            if let block = annotation as? TextBlock { // il testo va a capo sulla nuova larghezza
-                block.bounds = CGRect(x: drag.bounds.minX, y: drag.bounds.minY, width: width, height: drag.bounds.height)
-                block.fitHeight()
-            } else { // le immagini tengono le proporzioni e l'angolo in alto a sinistra
-                let height = width * drag.bounds.height / drag.bounds.width
-                annotation.bounds = CGRect(x: drag.bounds.minX, y: drag.bounds.maxY - height, width: width, height: height)
-            }
+            let height = width * drag.bounds.height / drag.bounds.width
+            annotation.bounds = CGRect(x: drag.bounds.minX, y: drag.bounds.maxY - height, width: width, height: height)
+        } else {
+            annotation.bounds = drag.bounds.offsetBy(dx: dx, dy: dy)
         }
         layoutOverlay()
     }
 
-    override func mouseUp(with event: NSEvent) {
-        guard let drag, let annotation = selected else { return super.mouseUp(with: event) }
+    private func endDrag() {
+        guard let drag, let annotation = selected else { return }
         self.drag = nil
         guard annotation.bounds != drag.bounds else { return }
         var before = state(annotation)
@@ -354,7 +360,8 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
             layoutOverlay()
             // blocco già esistente riaperto e richiuso senza cambiare nulla: niente da annullare
             let unchanged = before.first.map { $0.page != nil && $0.text?.isEqual(to: text) == true } ?? false
-            if !unchanged {
+            // durante un annulla/ripeti non registro altri passi: sporcherebbero la cronologia
+            if !unchanged, undoManager?.isUndoing != true, undoManager?.isRedoing != true {
                 recordUndo(before)
                 onChange()
             }

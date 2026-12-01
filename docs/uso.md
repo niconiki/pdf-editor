@@ -33,7 +33,7 @@ Passa alla modalità «Modifica».
 
 **Annulla:** ⌘Z annulla e ⇧⌘Z ripete le modifiche a blocchi, immagini e pagine (rotazione, inserimento, eliminazione, OCR). Dentro l'editor di testo ⌘Z annulla la battitura. Il riordino delle pagine fatto trascinando le miniature non si annulla: rimettile a posto a mano o usa «Ripristina versione salvata».
 
-**Blocco selezionato:** Canc o Backspace lo elimina, le frecce lo spostano di 1 punto (10 con Maiusc), Esc lo deseleziona, ⌘C/⌘X/⌘V copia, taglia e incolla, ⌘D duplica. Per spostarlo mentre stai scrivendo, trascinalo dal bordo tratteggiato; la maniglia tonda lo ridimensiona.
+**Blocco selezionato:** Canc o Backspace lo elimina, le frecce lo spostano di 1 punto (10 con Maiusc), Esc lo deseleziona, ⌘C/⌘X/⌘V copia, taglia e incolla, ⌘D duplica. Un blocco di testo si sposta trascinandolo, anche dalla maniglia tonda blu (l'unico punto comodo mentre stai scrivendo). Sulle immagini la maniglia ridimensiona.
 
 **Apri e Salva** sono anche in cima al pannello laterale. Altre scorciatoie: ⌘T nuovo testo, ⇧⌘I immagine, ⌘G trova successivo, ⌃⌘F schermo intero.
 
