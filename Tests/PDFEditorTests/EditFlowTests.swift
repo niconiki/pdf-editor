@@ -52,8 +52,10 @@ final class EditFlowTests: XCTestCase {
         // In modalità Modifica il paragrafo diventa un blocco con l'editor aperto
         view.editMode = true
         click(view, page: page, at: CGPoint(x: 100, y: 445))
-        let block = try XCTUnwrap(page.annotations.compactMap { $0 as? TextBlock }.first)
+        let block = try XCTUnwrap(view.selected as? TextBlock)
         XCTAssertEqual(block.text.string.components(separatedBy: "\n").count, 4)
+        // mentre si scrive il blocco non è sulla pagina: sotto l'editor resta solo la copertura
+        XCTAssertEqual(page.annotations.count, 1)
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
 
         // Chiudere senza toccare nulla non lascia tracce nel documento
@@ -64,7 +66,7 @@ final class EditFlowTests: XCTestCase {
 
         // Clic sulla maniglia mentre l'editor è aperto: il blocco resta, pronto da trascinare
         click(view, page: page, at: CGPoint(x: 100, y: 445))
-        let grabbed = try XCTUnwrap(page.annotations.compactMap { $0 as? TextBlock }.first)
+        let grabbed = try XCTUnwrap(view.selected as? TextBlock)
         click(view, page: page, at: CGPoint(x: grabbed.bounds.maxX + 2, y: grabbed.bounds.minY - 2))
         XCTAssertTrue(view.selected === grabbed)
         XCTAssertNil(window.firstResponder as? NSTextView)

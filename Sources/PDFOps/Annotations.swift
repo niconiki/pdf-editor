@@ -39,8 +39,6 @@ public final class TextBlock: PDFAnnotation {
             setValue((rtf ?? Data()).base64EncodedString(), forAnnotationKey: Self.rtfKey)
         }
     }
-    /// Durante la modifica il testo lo mostra l'editor, non l'annotazione.
-    public var hideText = false
     /// Copertura del testo originale, se il blocco ne sostituisce uno (vale solo nella sessione corrente).
     public weak var cover: PDFAnnotation?
 
@@ -62,7 +60,6 @@ public final class TextBlock: PDFAnnotation {
     }
 
     public override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        guard !hideText else { return }
         // rettangolo più alto del necessario: l'ultima riga non viene mai tagliata dagli arrotondamenti
         withAppKit(context) {
             text.draw(in: CGRect(x: bounds.minX, y: bounds.maxY - 10_000, width: bounds.width, height: 10_000))

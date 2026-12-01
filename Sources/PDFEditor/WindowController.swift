@@ -116,6 +116,7 @@ final class WindowController: NSWindowController {
     }
 
     private func rotate(by degrees: Int) {
+        pdfView.commitEditor()
         recordPagesUndo()
         targetPages.forEach { $0.rotation = ($0.rotation + degrees + 360) % 360 }
         pdfView.layoutDocumentView()

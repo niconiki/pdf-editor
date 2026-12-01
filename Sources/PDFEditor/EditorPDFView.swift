@@ -37,6 +37,9 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     private(set) var selected: PDFAnnotation? { didSet { layoutOverlay(); onSelection() } }
     private var editor: NSTextView?
     private var editing: TextBlock?
+    /// Durante la modifica il blocco è tolto dalla pagina (lo mostra l'editor): PDFKit tiene in memoria
+    /// il disegno delle annotazioni e ne lascerebbe sotto una copia vecchia, cioè testo doppio.
+    private var editingPage: PDFPage?
     /// Testo di partenza di un blocco appena ricavato dalla pagina: se non cambia, il blocco viene scartato.
     private var untouched: NSAttributedString?
     private var isNewText = false
@@ -117,7 +120,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
         let p = convert(point, to: page)
         // Clic sul bordo o sulla maniglia del blocco in modifica: l'utente vuole spostarlo o ridimensionarlo,
         // quindi il blocco va tenuto anche se il testo non è stato toccato.
-        let onEditedBlock = editing.map { $0.page === page && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) } ?? false
+        let onEditedBlock = editing.map { editingPage === page && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) } ?? false
         commitEditor(keep: onEditedBlock)
         window?.makeFirstResponder(self)
         if addingText {
@@ -187,6 +190,12 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
 
     /// Tasti sul blocco selezionato (editor chiuso): Canc/Backspace elimina, frecce spostano, Esc deseleziona.
     private func handleKey(_ event: NSEvent) -> Bool {
+        // Mentre si scrive ⌘Z e ⇧⌘Z valgono solo per il testo dell'editor, mai per il resto del documento.
+        if let editor, event.window === window, window?.firstResponder === editor,
+           event.modifierFlags.contains(.command), event.keyCode == 6 {
+            if event.modifierFlags.contains(.shift) { editorUndo.redo() } else { editorUndo.undo() }
+            return true
+        }
         guard selected != nil, editor == nil, let window, event.window === window,
               !(window.firstResponder is NSText), !event.modifierFlags.contains(.command) else { return false }
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
@@ -259,7 +268,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     func select(_ annotation: PDFAnnotation?) { selected = annotation }
 
     private func frame(of annotation: PDFAnnotation) -> NSRect? {
-        guard let page = annotation.page, let documentView else { return nil }
+        guard let page = annotation.page ?? (annotation === editing ? editingPage : nil), let documentView else { return nil }
         return documentView.convert(convert(annotation.bounds, from: page), from: self)
     }
 
@@ -280,12 +289,12 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     // MARK: Editor di testo
 
     private func beginEditing(_ block: TextBlock, before: [AnnotationState]) {
-        selected = block
         editing = block
+        editingPage = block.page
+        block.page?.removeAnnotation(block)
+        selected = block
         beforeEditing = before
         editorUndo = UndoManager()
-        block.hideText = true
-        redraw(block)
 
         let view = NSTextView(frame: .zero)
         view.isRichText = true
@@ -335,20 +344,19 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     func commitEditor(keep: Bool = false) {
         guard let editor, let block = editing, let storage = editor.textStorage else { return }
         let text = NSAttributedString(attributedString: storage)
-        let original = untouched, wasNew = isNewText, before = beforeEditing
+        let original = untouched, wasNew = isNewText, before = beforeEditing, page = editingPage
+        editingPage = nil
         beforeEditing = []
         self.editor = nil
         editing = nil
         untouched = nil
         isNewText = false
         editor.removeFromSuperview()
-        block.hideText = false
 
         let empty = text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if (!keep && original?.isEqual(to: text) == true) || (empty && block.cover == nil && original == nil) {
             // niente da tenere: testo della pagina non toccato, oppure blocco nuovo lasciato vuoto
             block.cover.map { $0.page?.removeAnnotation($0) }
-            block.page?.removeAnnotation(block)
             selected = nil
         } else {
             block.text = text
@@ -356,7 +364,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
                 block.bounds.size.width = min(block.bounds.width, ceil(text.size().width) + 2)
             }
             block.fitHeight()
-            redraw(block)
+            page?.addAnnotation(block)
             layoutOverlay()
             // blocco già esistente riaperto e richiuso senza cambiare nulla: niente da annullare
             let unchanged = before.first.map { $0.page != nil && $0.text?.isEqual(to: text) == true } ?? false
