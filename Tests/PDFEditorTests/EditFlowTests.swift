@@ -54,6 +54,15 @@ final class EditFlowTests: XCTestCase {
         XCTAssertFalse(doc.isDocumentEdited)
         _ = editor
 
+        // Clic sulla maniglia mentre l'editor è aperto: il blocco resta, pronto da trascinare
+        click(view, page: page, at: CGPoint(x: 100, y: 445))
+        let grabbed = try XCTUnwrap(page.annotations.compactMap { $0 as? TextBlock }.first)
+        click(view, page: page, at: CGPoint(x: grabbed.bounds.maxX + 2, y: grabbed.bounds.minY - 2))
+        XCTAssertTrue(view.selected === grabbed)
+        XCTAssertNil(window.firstResponder as? NSTextView)
+        view.delete(nil)
+        page.annotations.forEach { page.removeAnnotation($0) } // tolgo anche la copertura per ripartire puliti
+
         // Riapro, scrivo, formatto
         click(view, page: page, at: CGPoint(x: 100, y: 445))
         let typing = try XCTUnwrap(window.firstResponder as? NSTextView)

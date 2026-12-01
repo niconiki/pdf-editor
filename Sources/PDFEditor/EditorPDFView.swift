@@ -12,7 +12,7 @@ private final class SelectionBox: NSView {
         path.setLineDash([4, 3], count: 2, phase: 0)
         path.stroke()
         NSColor.controlAccentColor.setFill()
-        NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 9, y: 0, width: 9, height: 9)).fill() // in basso a destra
+        NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 12, y: 0, width: 12, height: 12)).fill() // in basso a destra
     }
 }
 
@@ -54,14 +54,18 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     private func isOurs(_ a: PDFAnnotation) -> Bool { a.type == "Stamp" }
 
     override func mouseDown(with event: NSEvent) {
-        commitEditor()
-        window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         guard let page = page(for: point, nearest: false) else {
+            commitEditor()
             selected = nil
             return super.mouseDown(with: event)
         }
         let p = convert(point, to: page)
+        // Clic sul bordo o sulla maniglia del blocco in modifica: l'utente vuole spostarlo o ridimensionarlo,
+        // quindi il blocco va tenuto anche se il testo non è stato toccato.
+        let onEditedBlock = editing.map { $0.page === page && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) } ?? false
+        commitEditor(keep: onEditedBlock)
+        window?.makeFirstResponder(self)
         if addingText {
             addingText = false
             let width = max(60, page.bounds(for: .mediaBox).maxX - p.x - 20)
@@ -70,11 +74,11 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
             isNewText = true
             return beginEditing(block)
         }
-        if let hit = page.annotations.last(where: { isOurs($0) && $0.bounds.insetBy(dx: -4, dy: -4).contains(p) }) {
+        if let hit = page.annotations.last(where: { isOurs($0) && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) }) {
             selected = hit
             if event.clickCount == 2, let block = hit as? TextBlock { return beginEditing(block) }
             let corner = CGPoint(x: hit.bounds.maxX, y: hit.bounds.minY)
-            drag = (p, hit.bounds, hypot(p.x - corner.x, p.y - corner.y) < 10 / scaleFactor)
+            drag = (p, hit.bounds, hypot(p.x - corner.x, p.y - corner.y) < 14 / scaleFactor)
             return
         }
         selected = nil
@@ -140,7 +144,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     private func layoutOverlay() {
         guard let annotation = selected, let frame = frame(of: annotation) else { return overlay.removeFromSuperview() }
         if overlay.superview !== documentView { documentView?.addSubview(overlay) }
-        overlay.frame = frame.insetBy(dx: -3, dy: -3)
+        overlay.frame = frame.insetBy(dx: -6, dy: -6)
         overlay.needsDisplay = true
     }
 
@@ -202,7 +206,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
         return true
     }
 
-    func commitEditor() {
+    func commitEditor(keep: Bool = false) {
         guard let editor, let block = editing, let storage = editor.textStorage else { return }
         let text = NSAttributedString(attributedString: storage)
         let original = untouched, wasNew = isNewText
@@ -214,7 +218,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
         block.hideText = false
 
         let empty = text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if original?.isEqual(to: text) == true || (empty && block.cover == nil && original == nil) {
+        if (!keep && original?.isEqual(to: text) == true) || (empty && block.cover == nil && original == nil) {
             // niente da tenere: testo della pagina non toccato, oppure blocco nuovo lasciato vuoto
             block.cover.map { $0.page?.removeAnnotation($0) }
             block.page?.removeAnnotation(block)
