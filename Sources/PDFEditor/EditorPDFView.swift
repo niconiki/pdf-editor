@@ -16,6 +16,14 @@ private final class SelectionBox: NSView {
     }
 }
 
+/// Fotografia di un'annotazione (pagina nil = non presente), per annulla e ripeti.
+struct AnnotationState {
+    let annotation: PDFAnnotation
+    var page: PDFPage?
+    var bounds: CGRect
+    var text: NSAttributedString?
+}
+
 /// PDFView con la modifica in stile Acrobat: blocchi di testo e immagini selezionabili,
 /// spostabili, ridimensionabili; il testo si modifica in un editor sovrapposto alla pagina.
 final class EditorPDFView: PDFView, NSTextViewDelegate {
@@ -32,6 +40,13 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     /// Testo di partenza di un blocco appena ricavato dalla pagina: se non cambia, il blocco viene scartato.
     private var untouched: NSAttributedString?
     private var isNewText = false
+    /// Com'erano le annotazioni toccate prima di aprire l'editor: è ciò che ⌘Z ripristina.
+    private var beforeEditing: [AnnotationState] = []
+    /// L'editor ha il suo annulla: finita la modifica i suoi passi non devono restare in quello del documento.
+    private var editorUndo = UndoManager()
+    private var keyMonitor: Any?
+    /// Blocco copiato o tagliato (dentro l'app).
+    private static var clipboard: (text: NSAttributedString?, image: NSImage?, bounds: CGRect)?
     private var drag: (from: CGPoint, bounds: CGRect, resize: Bool)?
     private let overlay = SelectionBox()
 
@@ -45,9 +60,48 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
                 if note.name == .PDFViewDocumentChanged { self.selected = nil } else { self.layoutOverlay() }
             }
         }
+        // I tasti arrivano alla vista interna di PDFKit, non a questa: li intercetto prima.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKey(event) == true ? nil : event
+        }
     }
 
+    deinit { keyMonitor.map(NSEvent.removeMonitor) }
+
     required init?(coder: NSCoder) { fatalError("non usato") }
+
+    // MARK: Annulla
+
+    func state(_ annotation: PDFAnnotation) -> AnnotationState {
+        AnnotationState(annotation: annotation, page: annotation.page, bounds: annotation.bounds,
+                        text: (annotation as? TextBlock)?.text)
+    }
+
+    func absent(_ annotation: PDFAnnotation) -> AnnotationState {
+        var s = state(annotation)
+        s.page = nil
+        return s
+    }
+
+    /// Registra come tornare a `states`. Va chiamata con lo stato precedente alla modifica.
+    func recordUndo(_ states: [AnnotationState]) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            view.commitEditor()
+            view.recordUndo(states.map { view.state($0.annotation) }) // ripeti
+            for s in states {
+                let a = s.annotation
+                if a.page !== s.page {
+                    a.page?.removeAnnotation(a)
+                    s.page?.addAnnotation(a)
+                }
+                a.bounds = s.bounds
+                if let block = a as? TextBlock, let text = s.text { block.text = text }
+                view.redraw(a)
+            }
+            view.selected = nil
+            view.onChange()
+        }
+    }
 
     // MARK: Mouse e tastiera
 
@@ -72,11 +126,11 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
             let block = TextBlock(bounds: CGRect(x: p.x, y: p.y - 16, width: width, height: 16), text: NSAttributedString())
             page.addAnnotation(block)
             isNewText = true
-            return beginEditing(block)
+            return beginEditing(block, before: [absent(block)])
         }
         if let hit = page.annotations.last(where: { isOurs($0) && $0.bounds.insetBy(dx: -8, dy: -8).contains(p) }) {
             selected = hit
-            if event.clickCount == 2, let block = hit as? TextBlock { return beginEditing(block) }
+            if event.clickCount == 2, let block = hit as? TextBlock { return beginEditing(block, before: [state(block)]) }
             let corner = CGPoint(x: hit.bounds.maxX, y: hit.bounds.minY)
             drag = (p, hit.bounds, hypot(p.x - corner.x, p.y - corner.y) < 14 / scaleFactor)
             return
@@ -90,7 +144,7 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
                 page.addAnnotation(cover)
                 page.addAnnotation(block)
                 untouched = block.text
-                return beginEditing(block)
+                return beginEditing(block, before: [absent(block), absent(cover)])
             }
         }
         super.mouseDown(with: event)
@@ -118,18 +172,80 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     override func mouseUp(with event: NSEvent) {
         guard let drag, let annotation = selected else { return super.mouseUp(with: event) }
         self.drag = nil
-        if annotation.bounds != drag.bounds { onChange() }
+        guard annotation.bounds != drag.bounds else { return }
+        var before = state(annotation)
+        before.bounds = drag.bounds
+        recordUndo([before])
+        onChange()
     }
 
-    override func keyDown(with event: NSEvent) {
-        if selected != nil, [51, 117].contains(event.keyCode) { delete(nil) } else { super.keyDown(with: event) }
+    /// Tasti sul blocco selezionato (editor chiuso): Canc/Backspace elimina, frecce spostano, Esc deseleziona.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard selected != nil, editor == nil, let window, event.window === window,
+              !(window.firstResponder is NSText), !event.modifierFlags.contains(.command) else { return false }
+        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        switch event.keyCode {
+        case 51, 117: delete(nil)
+        case 53: selected = nil
+        case 123: nudge(-step, 0)
+        case 124: nudge(step, 0)
+        case 125: nudge(0, -step)
+        case 126: nudge(0, step)
+        default: return false
+        }
+        return true
+    }
+
+    private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
+        guard let annotation = selected else { return }
+        recordUndo([state(annotation)])
+        annotation.bounds = annotation.bounds.offsetBy(dx: dx, dy: dy)
+        layoutOverlay()
+        onChange()
     }
 
     @objc func delete(_ sender: Any?) {
         guard let annotation = selected else { return }
+        recordUndo([state(annotation)])
         annotation.page?.removeAnnotation(annotation)
         selected = nil
         onChange()
+    }
+
+    // MARK: Copia, taglia, incolla, duplica
+
+    @discardableResult
+    private func copySelected() -> Bool {
+        guard let annotation = selected else { return false }
+        let image = (annotation as? ImageAnnotation)?.image
+        let text = (annotation as? TextBlock)?.text
+        guard image != nil || text != nil else { NSSound.beep(); return false } // timbro di un altro programma
+        Self.clipboard = (text, image, annotation.bounds)
+        return true
+    }
+
+    override func copy(_ sender: Any?) {
+        if selected == nil { super.copy(sender) } else { copySelected() }
+    }
+
+    @objc func cut(_ sender: Any?) {
+        if copySelected() { delete(nil) }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard let clip = Self.clipboard, let page = currentPage else { return NSSound.beep() }
+        let bounds = clip.bounds.offsetBy(dx: 12, dy: -12) // scostato, così si vede che è una copia
+        let new: PDFAnnotation = clip.image.map { ImageAnnotation(image: $0, bounds: bounds) }
+            ?? TextBlock(bounds: bounds, text: clip.text ?? NSAttributedString())
+        Self.clipboard?.bounds = bounds
+        page.addAnnotation(new)
+        recordUndo([absent(new)])
+        selected = new
+        onChange()
+    }
+
+    @objc func duplicate(_ sender: Any?) {
+        if copySelected() { paste(nil) }
     }
 
     // MARK: Selezione
@@ -157,9 +273,11 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
 
     // MARK: Editor di testo
 
-    private func beginEditing(_ block: TextBlock) {
+    private func beginEditing(_ block: TextBlock, before: [AnnotationState]) {
         selected = block
         editing = block
+        beforeEditing = before
+        editorUndo = UndoManager()
         block.hideText = true
         redraw(block)
 
@@ -200,6 +318,8 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) { syncEditor() }
 
+    func undoManager(for view: NSTextView) -> UndoManager? { editorUndo }
+
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(cancelOperation(_:)) else { return false }
         commitEditor() // Esc chiude l'editor tenendo il testo
@@ -209,7 +329,8 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
     func commitEditor(keep: Bool = false) {
         guard let editor, let block = editing, let storage = editor.textStorage else { return }
         let text = NSAttributedString(attributedString: storage)
-        let original = untouched, wasNew = isNewText
+        let original = untouched, wasNew = isNewText, before = beforeEditing
+        beforeEditing = []
         self.editor = nil
         editing = nil
         untouched = nil
@@ -231,7 +352,12 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
             block.fitHeight()
             redraw(block)
             layoutOverlay()
-            onChange()
+            // blocco già esistente riaperto e richiuso senza cambiare nulla: niente da annullare
+            let unchanged = before.first.map { $0.page != nil && $0.text?.isEqual(to: text) == true } ?? false
+            if !unchanged {
+                recordUndo(before)
+                onChange()
+            }
         }
         window?.makeFirstResponder(self)
     }
@@ -249,10 +375,13 @@ final class EditorPDFView: PDFView, NSTextViewDelegate {
                 return
             }
             let selection = editor.selectedRange()
-            change(storage, selection.length > 0 ? selection : NSRange(location: 0, length: storage.length))
-            syncEditor()
+            let range = selection.length > 0 ? selection : NSRange(location: 0, length: storage.length)
+            guard editor.shouldChangeText(in: range, replacementString: nil) else { return } // così ⌘Z annulla anche il formato
+            change(storage, range)
+            editor.didChangeText()
             onChange()
         } else if let block = selected as? TextBlock, block.text.length > 0 {
+            recordUndo([state(block)])
             let text = NSMutableAttributedString(attributedString: block.text)
             change(text, NSRange(location: 0, length: text.length))
             block.text = text

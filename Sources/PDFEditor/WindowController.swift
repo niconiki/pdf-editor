@@ -93,7 +93,30 @@ final class WindowController: NSWindowController {
 
     // MARK: Pagine
 
+    /// Registra l'elenco attuale delle pagine (e le rotazioni): ⌘Z lo ripristina. Va chiamata prima di cambiarle.
+    private func recordPagesUndo() {
+        guard let doc else { return }
+        let pdf = doc.pdf
+        let pages = (0..<pdf.pageCount).compactMap { pdf.page(at: $0) }
+        let rotations = pages.map(\.rotation)
+        doc.undoManager?.registerUndo(withTarget: self) { controller in
+            guard controller.doc?.pdf === pdf else { return }
+            controller.recordPagesUndo() // ripeti
+            controller.pdfView.commitEditor()
+            controller.pdfView.select(nil)
+            // prima aggiungo, poi tolgo: il documento non resta mai senza pagine
+            for (i, page) in pages.enumerated() where pdf.pageCount <= i || pdf.page(at: i) !== page {
+                if page.document === pdf { pdf.removePage(at: pdf.index(for: page)) }
+                pdf.insert(page, at: i)
+            }
+            while pdf.pageCount > pages.count { pdf.removePage(at: pdf.pageCount - 1) }
+            zip(pages, rotations).forEach { $0.rotation = $1 }
+            controller.pdfView.layoutDocumentView()
+        }
+    }
+
     private func rotate(by degrees: Int) {
+        recordPagesUndo()
         targetPages.forEach { $0.rotation = ($0.rotation + degrees + 360) % 360 }
         pdfView.layoutDocumentView()
         doc?.updateChangeCount(.changeDone)
@@ -108,6 +131,7 @@ final class WindowController: NSWindowController {
         guard pages.count < pdf.pageCount else { return info("Un PDF deve avere almeno una pagina.") }
         pdfView.commitEditor()
         pdfView.select(nil)
+        recordPagesUndo()
         pages.forEach { pdf.removePage(at: pdf.index(for: $0)) }
     }
 
@@ -117,12 +141,14 @@ final class WindowController: NSWindowController {
     }
 
     @objc func insertBlankPage(_ sender: Any?) {
+        recordPagesUndo()
         doc?.pdf.insert(PDFOps.blankPage(), at: insertionIndex)
     }
 
     @objc func insertFromFile(_ sender: Any?) {
         openFiles([.pdf, .image], multiple: true) { [weak self] urls in
             guard let self, let pdf = self.doc?.pdf else { return }
+            self.recordPagesUndo()
             do { try PDFOps.combine(urls, into: pdf, at: self.insertionIndex) } catch { self.presentError(error) }
         }
     }
@@ -154,8 +180,9 @@ final class WindowController: NSWindowController {
                 // immagine selezionata: la sostituisco tenendo posizione e larghezza
                 bounds = CGRect(x: old.bounds.minX, y: old.bounds.maxY - old.bounds.width * ratio,
                                 width: old.bounds.width, height: old.bounds.width * ratio)
-                page.removeAnnotation(old)
                 let new = ImageAnnotation(image: image, bounds: bounds)
+                self.pdfView.recordUndo([self.pdfView.state(old), self.pdfView.absent(new)])
+                page.removeAnnotation(old)
                 page.addAnnotation(new)
                 self.pdfView.select(new)
             } else if let page = self.pdfView.currentPage {
@@ -164,6 +191,7 @@ final class WindowController: NSWindowController {
                 bounds = CGRect(x: box.midX - width / 2, y: box.midY - width * ratio / 2, width: width, height: width * ratio)
                 let new = ImageAnnotation(image: image, bounds: bounds)
                 page.addAnnotation(new)
+                self.pdfView.recordUndo([self.pdfView.absent(new)])
                 self.pdfView.select(new)
             }
             self.doc?.updateChangeCount(.changeDone)
@@ -179,6 +207,7 @@ final class WindowController: NSWindowController {
         let pages = (0..<pdf.pageCount).compactMap { pdf.page(at: $0) }
             .filter { ($0.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !pages.isEmpty else { return info("Tutte le pagine contengono già testo.") }
+        recordPagesUndo()
         Task { @MainActor in
             var done = 0, failure: Error?
             for (i, page) in pages.enumerated() {
@@ -261,4 +290,5 @@ final class WindowController: NSWindowController {
 
     @objc func zoomToFit(_ sender: Any?) { pdfView.autoScales = true }
     @objc func focusSearch(_ sender: Any?) { window?.makeFirstResponder(panel.search) }
+    @objc func findAgain(_ sender: Any?) { pdfView.findNext(panel.search.stringValue) }
 }

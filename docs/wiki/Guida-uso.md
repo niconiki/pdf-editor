@@ -23,7 +23,11 @@ In modalità «Modifica»:
 - formattazione: font, corpo, colore, grassetto, corsivo, sottolineato, allineamento, interlinea, spaziatura caratteri;
 - puoi aggiungere testo nuovo, inserire o sostituire immagini, compilare i moduli PDF.
 
-Non c'è un annulla globale: nell'editor di testo sì, per il resto c'è «Ripristina versione salvata».
+**Annulla:** ⌘Z annulla e ⇧⌘Z ripete le modifiche a blocchi, immagini e pagine (rotazione, inserimento, eliminazione, OCR). Dentro l'editor di testo ⌘Z annulla la battitura. Il riordino delle pagine fatto trascinando le miniature non si annulla: rimettile a posto a mano o usa «Ripristina versione salvata».
+
+**Blocco selezionato:** Canc o Backspace lo elimina, le frecce lo spostano di 1 punto (10 con Maiusc), Esc lo deseleziona, ⌘C/⌘X/⌘V copia, taglia e incolla, ⌘D duplica. Per spostarlo mentre stai scrivendo, trascinalo dal bordo tratteggiato; la maniglia tonda lo ridimensiona.
+
+**Apri e Salva** sono anche in cima al pannello laterale. Altre scorciatoie: ⌘T nuovo testo, ⇧⌘I immagine, ⌘G trova successivo, ⌃⌘F schermo intero.
 
 ## Organizza pagine
 

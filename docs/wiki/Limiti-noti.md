@@ -7,7 +7,7 @@ Versione completa, con il motivo di ciascun limite: `docs/limiti.md` nel reposit
 3. **Il paragrafo non rifluisce** nei blocchi vicini: sposta o ridimensiona a mano.
 4. **Le immagini già incorporate non si selezionano.** Per sostituirne una, la si copre con una nuova immagine.
 5. **I blocchi restano rimodificabili solo con PDF Editor.** Gli altri lettori li mostrano correttamente, ma come annotazioni.
-6. **Nessun annulla globale.** C'è nell'editor di testo, più «Ripristina versione salvata».
+6. **L'annulla non copre il riordino delle miniature.** ⌘Z annulla blocchi, immagini e pagine; per il riordino c'è «Ripristina versione salvata».
 7. **Word solo testo**, senza impaginazione. Per conservare l'aspetto, esporta in immagini.
 8. **Nessuna acquisizione diretta da scanner:** si parte da immagini o PDF scansionati.
 9. **Le restrizioni del proprietario si perdono** salvando un PDF che ha solo quelle.

@@ -87,6 +87,35 @@ final class EditFlowTests: XCTestCase {
         view.commitEditor()
         XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 2)
 
+        // Annulla e ripeti. NSUndoManager raggruppa i passi per giro di run loop: lo faccio girare tra un gesto e l'altro.
+        let undo = try XCTUnwrap(doc.undoManager)
+        let tick = { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        tick()
+        click(view, page: page, at: CGPoint(x: edited.bounds.midX, y: edited.bounds.midY))
+        let start = edited.bounds
+        view.duplicate(nil)
+        tick()
+        XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 3)
+        view.delete(nil) // elimina la copia, che è selezionata
+        tick()
+        XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 2)
+        undo.undo() // torna la copia
+        XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 3)
+        undo.undo() // sparisce la copia
+        XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 2)
+        undo.redo()
+        XCTAssertEqual(page.annotations.compactMap { $0 as? TextBlock }.count, 3)
+        undo.undo()
+        XCTAssertEqual(edited.bounds, start)
+
+        // Pagine: inserisco una pagina vuota e annullo
+        controller.insertBlankPage(nil)
+        tick()
+        XCTAssertEqual(doc.pdf.pageCount, 2)
+        undo.undo()
+        XCTAssertEqual(doc.pdf.pageCount, 1)
+        XCTAssertTrue(doc.pdf.page(at: 0) === page)
+
         // Salvo e riapro: i blocchi restano modificabili
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-editor-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: url) }

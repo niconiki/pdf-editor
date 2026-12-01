@@ -36,11 +36,13 @@ Cosa PDF Editor non fa, o fa con dei compromessi, e come aggirare il problema.
 
 **Alternativa:** tieni una copia del file prima di dare il PDF ad altri; le modifiche successive vanno fatte con PDF Editor.
 
-## 6. Nessun annulla globale
+## 6. L'annulla non copre il riordino delle miniature
 
-**Perché:** l'annulla c'è solo nell'editor di testo del blocco.
+⌘Z annulla le modifiche a blocchi, immagini e pagine, ma non il riordino fatto trascinando le miniature.
 
-**Alternativa:** «Ripristina versione salvata» torna all'ultimo salvataggio. Salva spesso e tieni una copia dell'originale.
+**Perché:** il trascinamento è gestito da PDFKit, che non avvisa prima di spostare la pagina.
+
+**Alternativa:** rimetti la pagina a posto trascinandola, oppure usa «Ripristina versione salvata».
 
 ## 7. Esportazione Word solo testo
 

@@ -60,6 +60,9 @@ mainMenu.items = [
         item("Informazioni su PDF Editor", "orderFrontStandardAboutPanel:"),
         .separator(),
         item("Nascondi PDF Editor", "hide:", "h"),
+        item("Nascondi altre", "hideOtherApplications:", "h", [.command, .option]),
+        item("Mostra tutte", "unhideAllApplications:"),
+        .separator(),
         item("Esci da PDF Editor", "terminate:", "q"),
     ]),
     menu("File", [
@@ -86,9 +89,11 @@ mainMenu.items = [
         item("Copia", "copy:", "c"),
         item("Incolla", "paste:", "v"),
         item("Seleziona tutto", "selectAll:", "a"),
+        item("Duplica", "duplicate:", "d"),
         item("Elimina", "delete:"),
         .separator(),
         item("Cerca…", "focusSearch:", "f"),
+        item("Trova successivo", "findAgain:", "g"),
     ]),
     menu("Formato", [
         item("Grassetto", "toggleBold:", "b"),
@@ -96,8 +101,8 @@ mainMenu.items = [
         item("Sottolineato", "toggleUnderline:", "u"),
     ]),
     menu("Inserisci", [
-        item("Testo", "addText:"),
-        item("Immagine…", "addImage:"),
+        item("Testo", "addText:", "t"),
+        item("Immagine…", "addImage:", "i", [.command, .shift]),
     ]),
     menu("Pagine", [
         item("Ruota a sinistra", "rotateLeft:", "l"),
@@ -114,6 +119,8 @@ mainMenu.items = [
         item("Ingrandisci", "zoomIn:", "+"),
         item("Riduci", "zoomOut:", "-"),
         item("Adatta alla finestra", "zoomToFit:", "0"),
+        .separator(),
+        item("Schermo intero", "toggleFullScreen:", "f", [.command, .control]),
     ]),
     windowMenu,
 ]

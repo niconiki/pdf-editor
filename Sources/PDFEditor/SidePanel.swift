@@ -46,8 +46,17 @@ final class SidePanel: NSView {
             field.action = action
         }
 
+        // Apri e Salva sempre a portata di mano, senza passare dalla barra dei menu.
+        let file = NSStackView(views: [("Apri", "folder", "openDocument:"), ("Salva", "square.and.arrow.down", "saveDocument:")].map {
+            let button = NSButton(title: $0.0, image: NSImage(systemSymbolName: $0.1, accessibilityDescription: nil) ?? NSImage(),
+                                  target: nil, action: Selector($0.2))
+            button.imagePosition = .imageLeading
+            return button
+        })
+        file.distribution = .fillEqually
+
         let stack = NSStackView(views: [
-            mode, search,
+            file, mode, search,
             header("FORMATTA IL TESTO"), fontPopup,
             NSStackView(views: [sizeBox, colorWell]),
             NSStackView(views: [styles, align]),
@@ -82,7 +91,7 @@ final class SidePanel: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ]
-        for view in [mode, search, fontPopup] {
+        for view in [file, mode, search, fontPopup] {
             constraints.append(view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24))
         }
         NSLayoutConstraint.activate(constraints)
