@@ -8,6 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    // Lanciata da Terminale o Finder l'app può restare dietro alle altre: il pannello «Apri» non si vedrebbe.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @objc func combineFiles(_ sender: Any?) {
